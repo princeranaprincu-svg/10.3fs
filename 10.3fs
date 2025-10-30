@@ -1,0 +1,68 @@
+// server.js
+import express from "express";
+import mongoose from "mongoose";
+import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+import cors from "cors";
+
+const app = express();
+app.use(express.json());
+app.use(cors());
+
+// MongoDB connection
+mongoose.connect("mongodb://localhost:27017/socialapp");
+
+// Schemas
+const userSchema = new mongoose.Schema({ username: String, password: String });
+const postSchema = new mongoose.Schema({
+  user: String,
+  text: String,
+  likes: { type: Number, default: 0 },
+});
+const User = mongoose.model("User", userSchema);
+const Post = mongoose.model("Post", postSchema);
+
+// Register
+app.post("/register", async (req, res) => {
+  const { username, password } = req.body;
+  const hash = await bcrypt.hash(password, 10);
+  await User.create({ username, password: hash });
+  res.send("User registered");
+});
+
+// Login
+app.post("/login", async (req, res) => {
+  const { username, password } = req.body;
+  const user = await User.findOne({ username });
+  if (!user || !(await bcrypt.compare(password, user.password)))
+    return res.status(400).send("Invalid credentials");
+  const token = jwt.sign({ username }, "secretkey");
+  res.json({ token });
+});
+
+// Middleware to verify token
+const auth = (req, res, next) => {
+  const token = req.headers.authorization?.split(" ")[1];
+  if (!token) return res.status(401).send("No token");
+  try {
+    req.user = jwt.verify(token, "secretkey");
+    next();
+  } catch {
+    res.status(403).send("Invalid token");
+  }
+};
+
+// Posts
+app.post("/posts", auth, async (req, res) => {
+  const post = await Post.create({ user: req.user.username, text: req.body.text });
+  res.json(post);
+});
+app.get("/posts", async (req, res) => res.json(await Post.find()));
+app.put("/posts/:id/like", auth, async (req, res) => {
+  const post = await Post.findById(req.params.id);
+  post.likes++;
+  await post.save();
+  res.json(post);
+});
+
+app.listen(5000, () => console.log("Server running on port 5000"));
